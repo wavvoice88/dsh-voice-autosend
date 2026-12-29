@@ -20,7 +20,9 @@ While 持续监听 is on, the assistant is idle, the draft is empty, DSH is focu
 
 ### Read-aloud pause
 
-When the third-party `@memef1f1y/dsh-plugin-tts` read-aloud plugin is speaking, the pre-roll stream is released and the status word shows **朗读中，自动暂停** (`Paused during read-aloud`). The 持续监听 preference is left unchanged: as soon as playback stops (finished, stopped, or paused), the listener opens again by itself when the usual conditions hold. Detection uses the read-aloud plugin's DOM markers (`.dsh-tts-action[data-active]` and `.dsh-tts-reading-overlay[data-visible]`); without that plugin the check is a no-op.
+When the third-party `@memef1f1y/dsh-plugin-tts` read-aloud plugin is speaking, normal pre-roll capture is released and the status word shows **朗读中，说 OK 可停** (`Reading aloud — say OK to stop`). The 持续监听 preference is left unchanged: as soon as playback stops (finished, stopped, or paused), normal listening opens again by itself when the usual conditions hold. Detection uses the read-aloud plugin's DOM markers (`.dsh-tts-action[data-active]` and `.dsh-tts-reading-overlay[data-visible]`); without that plugin the check is a no-op.
+
+While read-aloud is playing, a small command listener keeps the microphone open only to hear a stop word. After a short silence (0.65 s) it sends the utterance to the same official `speech.transcribe` Remote and checks the text against `ok`, `okay`, `okey`, `okok`, `ok啦`, `ok了`, `欧克`, `哦可`, `好`, `好的`, `停`, `停止`, `停一下`, `别读了`, `不要读了` (case and punctuation ignored). A match clicks the read-aloud stop control. Nothing is inserted into the composer and no message is sent; any other utterance is discarded. If the command listener has a microphone error, it retries after 5 seconds; the main listener returns to normal when reading stops.
 
 Editing the draft, changing session, sending manually, a failed/empty transcription, or a changed insertion span cancels the pending insert/auto-send. The local pre-roll is discarded on failure; nothing is retried automatically.
 
