@@ -11,6 +11,9 @@ window.__ModuleLoader__.load({
     const TARGET_RATE = 16000
     const MAX_AUDIO_BYTES = 4 * 1024 * 1024
     const VOICE_ACTIVITY = '[data-voice-activity]'
+    /* The read-aloud plugin marks the message it is speaking with data-active,
+       and (when its floating player is shown) the visible reading overlay. */
+    const TTS_ACTIVITY = '.dsh-tts-action[data-active], .dsh-tts-reading-overlay[data-visible]'
     const CONTINUOUS_KEY = 'dsh-voice-autosend.continuous'
     const LOCALE_NS = 'voice-autosend'
     const MESSAGES = {
@@ -33,7 +36,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "持续监听：开。带 1.5 秒预录缓冲，开口第一个字也会收进来；说完自动停、自动发。",
         "button.offTitle": "持续监听：关。仍需点麦克风开始。",
         "statusAriaPrefix": "语音监听状态：",
-        "waveformLabel": "正在收音"
+        "waveformLabel": "正在收音",
+        "status.tts": "朗读中，自动暂停"
       },
       "en": {
         "status.ready": "Starting",
@@ -54,7 +58,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Always listening on. Keeps a 1.5-second pre-roll so the first word isn't lost; stops and sends automatically after speech.",
         "button.offTitle": "Always listening off. Click the microphone to start.",
         "statusAriaPrefix": "Voice status: ",
-        "waveformLabel": "Mic level"
+        "waveformLabel": "Mic level",
+        "status.tts": "Paused during read-aloud"
       },
       "ja": {
         "status.ready": "準備中",
@@ -75,7 +80,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "常に聞き取り：オン。1.5 秒のプリロールで最初の語も逃しません。話し終わると自動で停止・送信します。",
         "button.offTitle": "常に聞き取り：オフ。マイクをクリックして開始します。",
         "statusAriaPrefix": "音声ステータス：",
-        "waveformLabel": "マイクレベル"
+        "waveformLabel": "マイクレベル",
+        "status.tts": "読み上げ中は一時停止"
       },
       "es": {
         "status.ready": "Preparando",
@@ -96,7 +102,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Escucha continua activada. Guarda 1,5 s de preaudio para no perder la primera palabra; al terminar de hablar, se detiene y envía automáticamente.",
         "button.offTitle": "Escucha continua desactivada. Haz clic en el micrófono para empezar.",
         "statusAriaPrefix": "Estado de voz: ",
-        "waveformLabel": "Nivel de micrófono"
+        "waveformLabel": "Nivel de micrófono",
+        "status.tts": "Pausado durante la lectura"
       },
       "fr": {
         "status.ready": "Prêt",
@@ -117,7 +124,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Écoute continue activée. Conserve 1,5 s de préaudio pour ne pas perdre le premier mot ; s’arrête et envoie automatiquement après la parole.",
         "button.offTitle": "Écoute continue désactivée. Cliquez sur le micro pour commencer.",
         "statusAriaPrefix": "Statut d’écoute : ",
-        "waveformLabel": "Niveau du micro"
+        "waveformLabel": "Niveau du micro",
+        "status.tts": "En pause pendant la lecture"
       },
       "de": {
         "status.ready": "Bereit",
@@ -138,7 +146,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Ständiges Zuhören an. Behält 1,5 s Pre-Roll, damit das erste Wort nicht verloren geht; stoppt und sendet nach dem Sprechen automatisch.",
         "button.offTitle": "Ständiges Zuhören aus. Klicken Sie auf das Mikrofon, um zu starten.",
         "statusAriaPrefix": "Sprachstatus: ",
-        "waveformLabel": "Mikrofonpegel"
+        "waveformLabel": "Mikrofonpegel",
+        "status.tts": "Beim Vorlesen pausiert"
       },
       "ru": {
         "status.ready": "Подготовка",
@@ -159,7 +168,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Постоянное прослушивание включено. Сохраняет 1,5 с предварительной записи, чтобы не потерять первое слово; после речи останавливается и отправляет автоматически.",
         "button.offTitle": "Постоянное прослушивание выключено. Нажмите на микрофон, чтобы начать.",
         "statusAriaPrefix": "Статус прослушивания: ",
-        "waveformLabel": "Уровень микрофона"
+        "waveformLabel": "Уровень микрофона",
+        "status.tts": "Пауза во время озвучивания"
       },
       "pt": {
         "status.ready": "Preparando",
@@ -180,7 +190,8 @@ window.__ModuleLoader__.load({
         "button.onTitle": "Sempre ouvindo ligado. Mantém 1,5 s de pré-áudio para não perder a primeira palavra; para e envia automaticamente após a fala.",
         "button.offTitle": "Sempre ouvindo desligado. Clique no microfone para começar.",
         "statusAriaPrefix": "Status da escuta: ",
-        "waveformLabel": "Nível do microfone"
+        "waveformLabel": "Nível do microfone",
+        "status.tts": "Pausado durante a leitura"
       }
     }
 
@@ -626,6 +637,7 @@ window.__ModuleLoader__.load({
           const l = live.current
           const el = document.querySelector(VOICE_ACTIVITY)
           const officialActive = el !== null && (el.getAttribute('data-voice-activity') ?? '') !== ''
+          const ttsActive = document.querySelector(TTS_ACTIVITY) !== null
           /* Manual dictation through the official microphone button: keep the old
              "arm and auto-send after the official UI closes" path without clicking
              any official controls. */
@@ -644,10 +656,22 @@ window.__ModuleLoader__.load({
             reportStatus(l.continuous ? 'official' : 'off')
             return
           }
+          /* Read-aloud is playing: release the microphone without changing the
+             user's 持续监听 preference. The observer below calls scan() again
+             when the player markers disappear, so listening resumes by itself. */
+          if (ttsActive) {
+            if (listener !== null) {
+              listener.stop()
+              listener = null
+            }
+            if (!s.busy && captureSpan !== null) disarm()
+            reportStatus(s.busy ? 'transcribing' : 'tts')
+            return
+          }
           const focused = document.hasFocus?.() ?? true
           const baseAllowed = l.continuous && !l.running && l.phase === 'plain' && l.draft.trim() === ''
             && document.visibilityState === 'visible' && focused
-            && !s.busy && !officialActive && Date.now() >= s.failedUntil
+            && !s.busy && !officialActive && !ttsActive && Date.now() >= s.failedUntil
 
           if (s.armed && !s.busy && listener === null && s.timer === null) {
             s.armed = false
@@ -697,7 +721,7 @@ window.__ModuleLoader__.load({
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ['data-voice-activity'],
+          attributeFilter: ['data-voice-activity', 'data-active', 'data-visible'],
         })
         window.addEventListener('focus', onFocusOrVisibility)
         document.addEventListener('visibilitychange', onFocusOrVisibility)
