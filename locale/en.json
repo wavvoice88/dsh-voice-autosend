@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice auto-send",
-    "description": "Keeps a 1.5-second audio pre-roll while idle, transcribes after about 2.2 seconds of silence, and sends the transcript automatically. UI text follows the DSH language setting.",
+    "description": "Keeps a 1.5-second audio pre-roll while idle, transcribes after about 2.2 seconds of silence, and sends the transcript automatically. Pauses listening during dsh-plugin-tts read-aloud and resumes afterwards. UI text follows the DSH language setting.",
     "detail": "docs/DETAIL.md"
   }
 }
