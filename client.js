@@ -12,6 +12,177 @@ window.__ModuleLoader__.load({
     const MAX_AUDIO_BYTES = 4 * 1024 * 1024
     const VOICE_ACTIVITY = '[data-voice-activity]'
     const CONTINUOUS_KEY = 'dsh-voice-autosend.continuous'
+    const LOCALE_NS = 'voice-autosend'
+    const MESSAGES = {
+      "zh": {
+        "status.ready": "准备中",
+        "status.listening": "监听中",
+        "status.capturing": "收声中",
+        "status.transcribing": "转写中",
+        "status.pending": "待发送",
+        "status.off": "已关闭",
+        "status.answering": "等回答结束",
+        "status.draft": "草稿有字",
+        "status.unfocused": "未聚焦，暂停",
+        "status.micRetry": "麦克风重试中",
+        "status.official": "官方录音中",
+        "button.on": "持续监听：开",
+        "button.off": "持续监听：关",
+        "button.onAria": "持续监听已开启，点击关闭",
+        "button.offAria": "持续监听已关闭，点击开启",
+        "button.onTitle": "持续监听：开。带 1.5 秒预录缓冲，开口第一个字也会收进来；说完自动停、自动发。",
+        "button.offTitle": "持续监听：关。仍需点麦克风开始。",
+        "statusAriaPrefix": "语音监听状态：",
+        "waveformLabel": "正在收音"
+      },
+      "en": {
+        "status.ready": "Starting",
+        "status.listening": "Listening",
+        "status.capturing": "Recording",
+        "status.transcribing": "Transcribing",
+        "status.pending": "Sending soon",
+        "status.off": "Off",
+        "status.answering": "Waiting for reply",
+        "status.draft": "Draft has text",
+        "status.unfocused": "Paused",
+        "status.micRetry": "Retrying mic",
+        "status.official": "Mic in use",
+        "button.on": "Always listening: On",
+        "button.off": "Always listening: Off",
+        "button.onAria": "Always listening on — click to turn off",
+        "button.offAria": "Always listening off — click to turn on",
+        "button.onTitle": "Always listening on. Keeps a 1.5-second pre-roll so the first word isn't lost; stops and sends automatically after speech.",
+        "button.offTitle": "Always listening off. Click the microphone to start.",
+        "statusAriaPrefix": "Voice status: ",
+        "waveformLabel": "Mic level"
+      },
+      "ja": {
+        "status.ready": "準備中",
+        "status.listening": "聞き取り中",
+        "status.capturing": "録音中",
+        "status.transcribing": "文字起こし中",
+        "status.pending": "送信待ち",
+        "status.off": "オフ",
+        "status.answering": "応答待ち",
+        "status.draft": "下書きあり",
+        "status.unfocused": "一時停止",
+        "status.micRetry": "マイク再接続中",
+        "status.official": "マイク使用中",
+        "button.on": "常に聞き取り：オン",
+        "button.off": "常に聞き取り：オフ",
+        "button.onAria": "常に聞き取りはオンです。クリックでオフ。",
+        "button.offAria": "常に聞き取りはオフです。クリックでオン。",
+        "button.onTitle": "常に聞き取り：オン。1.5 秒のプリロールで最初の語も逃しません。話し終わると自動で停止・送信します。",
+        "button.offTitle": "常に聞き取り：オフ。マイクをクリックして開始します。",
+        "statusAriaPrefix": "音声ステータス：",
+        "waveformLabel": "マイクレベル"
+      },
+      "es": {
+        "status.ready": "Preparando",
+        "status.listening": "Escuchando",
+        "status.capturing": "Grabando",
+        "status.transcribing": "Transcribiendo",
+        "status.pending": "Listo para enviar",
+        "status.off": "Desactivado",
+        "status.answering": "Esperando respuesta",
+        "status.draft": "Borrador con texto",
+        "status.unfocused": "En pausa",
+        "status.micRetry": "Reintentando micrófono",
+        "status.official": "Micrófono en uso",
+        "button.on": "Escucha continua: Activada",
+        "button.off": "Escucha continua: Desactivada",
+        "button.onAria": "Escucha continua activada — haz clic para desactivarla",
+        "button.offAria": "Escucha continua desactivada — haz clic para activarla",
+        "button.onTitle": "Escucha continua activada. Guarda 1,5 s de preaudio para no perder la primera palabra; al terminar de hablar, se detiene y envía automáticamente.",
+        "button.offTitle": "Escucha continua desactivada. Haz clic en el micrófono para empezar.",
+        "statusAriaPrefix": "Estado de voz: ",
+        "waveformLabel": "Nivel de micrófono"
+      },
+      "fr": {
+        "status.ready": "Prêt",
+        "status.listening": "Écoute",
+        "status.capturing": "Enregistrement",
+        "status.transcribing": "Transcription",
+        "status.pending": "Prêt à envoyer",
+        "status.off": "Désactivé",
+        "status.answering": "En attente de réponse",
+        "status.draft": "Brouillon non vide",
+        "status.unfocused": "En pause",
+        "status.micRetry": "Nouvel essai micro",
+        "status.official": "Micro actif",
+        "button.on": "Écoute continue : Activée",
+        "button.off": "Écoute continue : Désactivée",
+        "button.onAria": "Écoute continue activée — cliquez pour désactiver",
+        "button.offAria": "Écoute continue désactivée — cliquez pour activer",
+        "button.onTitle": "Écoute continue activée. Conserve 1,5 s de préaudio pour ne pas perdre le premier mot ; s’arrête et envoie automatiquement après la parole.",
+        "button.offTitle": "Écoute continue désactivée. Cliquez sur le micro pour commencer.",
+        "statusAriaPrefix": "Statut d’écoute : ",
+        "waveformLabel": "Niveau du micro"
+      },
+      "de": {
+        "status.ready": "Bereit",
+        "status.listening": "Hört zu",
+        "status.capturing": "Aufnahme",
+        "status.transcribing": "Transkription",
+        "status.pending": "Sendebereit",
+        "status.off": "Aus",
+        "status.answering": "Warte auf Antwort",
+        "status.draft": "Entwurf enthält Text",
+        "status.unfocused": "Pausiert",
+        "status.micRetry": "Mikrofon neu verbinden",
+        "status.official": "Mikrofon aktiv",
+        "button.on": "Ständiges Zuhören: An",
+        "button.off": "Ständiges Zuhören: Aus",
+        "button.onAria": "Ständiges Zuhören an — klicken zum Ausschalten",
+        "button.offAria": "Ständiges Zuhören aus — klicken zum Einschalten",
+        "button.onTitle": "Ständiges Zuhören an. Behält 1,5 s Pre-Roll, damit das erste Wort nicht verloren geht; stoppt und sendet nach dem Sprechen automatisch.",
+        "button.offTitle": "Ständiges Zuhören aus. Klicken Sie auf das Mikrofon, um zu starten.",
+        "statusAriaPrefix": "Sprachstatus: ",
+        "waveformLabel": "Mikrofonpegel"
+      },
+      "ru": {
+        "status.ready": "Подготовка",
+        "status.listening": "Слушаю",
+        "status.capturing": "Запись",
+        "status.transcribing": "Распознавание",
+        "status.pending": "Готово к отправке",
+        "status.off": "Выкл.",
+        "status.answering": "Жду ответа",
+        "status.draft": "Черновик не пуст",
+        "status.unfocused": "Пауза",
+        "status.micRetry": "Перезапуск микрофона",
+        "status.official": "Микрофон занят",
+        "button.on": "Слушать постоянно: Вкл.",
+        "button.off": "Слушать постоянно: Выкл.",
+        "button.onAria": "Постоянное прослушивание включено — нажмите, чтобы выключить",
+        "button.offAria": "Постоянное прослушивание выключено — нажмите, чтобы включить",
+        "button.onTitle": "Постоянное прослушивание включено. Сохраняет 1,5 с предварительной записи, чтобы не потерять первое слово; после речи останавливается и отправляет автоматически.",
+        "button.offTitle": "Постоянное прослушивание выключено. Нажмите на микрофон, чтобы начать.",
+        "statusAriaPrefix": "Статус прослушивания: ",
+        "waveformLabel": "Уровень микрофона"
+      },
+      "pt": {
+        "status.ready": "Preparando",
+        "status.listening": "Ouvindo",
+        "status.capturing": "Gravando",
+        "status.transcribing": "Transcrevendo",
+        "status.pending": "Pronto para enviar",
+        "status.off": "Desligado",
+        "status.answering": "Aguardando resposta",
+        "status.draft": "Rascunho com texto",
+        "status.unfocused": "Pausado",
+        "status.micRetry": "Reconectando microfone",
+        "status.official": "Microfone em uso",
+        "button.on": "Sempre ouvindo: Ligado",
+        "button.off": "Sempre ouvindo: Desligado",
+        "button.onAria": "Sempre ouvindo ligado — clique para desligar",
+        "button.offAria": "Sempre ouvindo desligado — clique para ligar",
+        "button.onTitle": "Sempre ouvindo ligado. Mantém 1,5 s de pré-áudio para não perder a primeira palavra; para e envia automaticamente após a fala.",
+        "button.offTitle": "Sempre ouvindo desligado. Clique no microfone para começar.",
+        "statusAriaPrefix": "Status da escuta: ",
+        "waveformLabel": "Nível do microfone"
+      }
+    }
 
     function readContinuous() {
       try {
@@ -288,14 +459,14 @@ window.__ModuleLoader__.load({
       })))
     }
 
-    function VoiceAutoSend({ useInput, useSession, inputActions, sessionId, remote }) {
+    function VoiceAutoSend({ useInput, useSession, inputActions, sessionId, remote, t }) {
       const input = useInput(s => s)
       const running = useSession(s => s?.running ?? false) ?? false
       const draft = input?.draft ?? ''
       const phase = input?.phase ?? 'plain'
       const [continuous, setContinuous] = React.useState(readContinuous)
-      const [status, setStatus] = React.useState('准备中')
-      const statusRef = React.useRef('准备中')
+      const [status, setStatus] = React.useState('ready')
+      const statusRef = React.useRef('ready')
       const historyRef = React.useRef([])
       const levelRef = React.useRef(0)
       const state = React.useRef({
@@ -340,7 +511,7 @@ window.__ModuleLoader__.load({
           statusRef.current = next
           const now = new Date()
           const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join(':')
-          historyRef.current = [...historyRef.current.slice(-11), stamp + ' ' + next]
+          historyRef.current = [...historyRef.current.slice(-11), { at: stamp, code: next }]
           setStatus(next)
         }
 
@@ -381,7 +552,7 @@ window.__ModuleLoader__.load({
         const onSpeechStart = () => {
           if (s.runId !== runId) return
           armNow()
-          reportStatus('收声中')
+          reportStatus('capturing')
         }
 
         const onUtterance = (audio) => {
@@ -391,7 +562,7 @@ window.__ModuleLoader__.load({
           const runSession = s.sessionId
           captureSpan = null
           s.busy = true
-          reportStatus('转写中')
+          reportStatus('transcribing')
           const abort = new AbortController()
           s.abort = abort
           void (async () => {
@@ -470,7 +641,7 @@ window.__ModuleLoader__.load({
               s.pendingDraft = null
               cancelTimer()
             }
-            reportStatus(l.continuous ? '官方录音中' : '已关闭')
+            reportStatus(l.continuous ? 'official' : 'off')
             return
           }
           const focused = document.hasFocus?.() ?? true
@@ -508,15 +679,15 @@ window.__ModuleLoader__.load({
             if (!s.busy && captureSpan !== null) disarm()
           }
 
-          let nextStatus = '准备中'
-          if (s.busy) nextStatus = '转写中'
-          else if (listener !== null) nextStatus = captureSpan !== null ? '收声中' : '监听中'
-          else if (!l.continuous) nextStatus = '已关闭'
-          else if (l.running) nextStatus = '等回答结束'
-          else if (l.draft.trim() !== '') nextStatus = '草稿有字'
-          else if (!focused || document.visibilityState !== 'visible') nextStatus = '未聚焦，暂停'
-          else if (Date.now() < s.failedUntil) nextStatus = '麦克风重试中'
-          else if (s.timer !== null || s.pendingDraft !== null || s.armed) nextStatus = '待发送'
+          let nextStatus = 'ready'
+          if (s.busy) nextStatus = 'transcribing'
+          else if (listener !== null) nextStatus = captureSpan !== null ? 'capturing' : 'listening'
+          else if (!l.continuous) nextStatus = 'off'
+          else if (l.running) nextStatus = 'answering'
+          else if (l.draft.trim() !== '') nextStatus = 'draft'
+          else if (!focused || document.visibilityState !== 'visible') nextStatus = 'unfocused'
+          else if (Date.now() < s.failedUntil) nextStatus = 'micRetry'
+          else if (s.timer !== null || s.pendingDraft !== null || s.armed) nextStatus = 'pending'
           reportStatus(nextStatus)
         }
 
@@ -578,36 +749,42 @@ window.__ModuleLoader__.load({
         opacity: active ? 0.95 : 0.65,
       })
 
+      const translate = typeof t === 'function' ? t : (key) => (MESSAGES.en[key] ?? key)
+      const statusText = translate('status.' + status)
+      const statusHistory = historyRef.current.slice(-8)
+        .map(item => item.at + ' ' + translate('status.' + item.code))
+        .join(' | ')
+
       return React.createElement('div', {
         style: {
           display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '6px', flexWrap: 'wrap',
-          padding: '0 10px 4px', width: status === '收声中' ? '100%' : undefined,
+          padding: '0 10px 4px', width: status === 'capturing' ? '100%' : undefined,
         },
-      }, status === '收声中' ? React.createElement(LiveWaveform, { levelRef, label: '正在收音' }) : null, React.createElement('span', {
+      }, status === 'capturing' ? React.createElement(LiveWaveform, { levelRef, label: translate('waveformLabel') }) : null, React.createElement('span', {
         'data-voice-autosend-status': status,
-        'aria-label': '语音监听状态：' + status,
-        title: historyRef.current.slice(-8).join(' | '),
+        'aria-label': translate('statusAriaPrefix') + statusText,
+        title: statusHistory,
         style: { fontSize: '11px', opacity: 0.65, alignSelf: 'center' },
-      }, status), React.createElement('button', {
+      }, statusText), React.createElement('button', {
         type: 'button',
         'aria-pressed': continuous ? 'true' : 'false',
-        'aria-label': continuous ? '持续监听已开启，点击关闭' : '持续监听已关闭，点击开启',
-        title: continuous
-          ? '持续监听：开。带 1.5 秒预录缓冲，开口第一个字也会收进来；说完自动停、自动发。'
-          : '持续监听：关。仍需点麦克风开始。',
+        'aria-label': continuous ? translate('button.onAria') : translate('button.offAria'),
+        title: continuous ? translate('button.onTitle') : translate('button.offTitle'),
         onClick: toggleContinuous,
         style: pillStyle(continuous),
-      }, continuous ? '持续监听：开' : '持续监听：关'))
+      }, continuous ? translate('button.on') : translate('button.off')))
     }
 
     return {
       inject: ['slots', 'remote'],
       apply(ctx) {
-        ctx.inject(['remote', 'remote:speech', 'slots'], (scope) => {
+        ctx.inject(['remote', 'remote:speech', 'slots', 'locale'], (scope) => {
+          scope.effect(() => scope.locale.register(LOCALE_NS, MESSAGES))
           scope.slots.inject('conversation.composer.dock', () => scope.slots.register({
             name: 'conversation.composer.dock',
             id: 'voice-autosend',
             order: 100,
+            locale: LOCALE_NS,
           }, (props) => React.createElement(VoiceAutoSend, { ...props, remote: scope.remote })))
         })
       },
