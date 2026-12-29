@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Voice auto-send",
+    "description": "Keeps a 1.5-second audio pre-roll while idle, transcribes after about 2.2 seconds of silence, and sends the transcript automatically.",
+    "detail": "docs/DETAIL.md"
+  }
+}
