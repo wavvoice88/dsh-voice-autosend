@@ -1,0 +1,616 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-voice-autosend',
+  factory(require) {
+    const React = require('react')
+    const DELAY_MS = 1800
+    const DRAFT_SETTLE_MS = 400
+    const SILENCE_STOP_MS = 2200
+    const SPEECH_START_MS = 80
+    const PREROLL_MS = 1500
+    const MAX_CAPTURE_MS = 110000
+    const TARGET_RATE = 16000
+    const MAX_AUDIO_BYTES = 4 * 1024 * 1024
+    const VOICE_ACTIVITY = '[data-voice-activity]'
+    const CONTINUOUS_KEY = 'dsh-voice-autosend.continuous'
+
+    function readContinuous() {
+      try {
+        const stored = window.localStorage.getItem(CONTINUOUS_KEY)
+        return stored === null ? true : stored === '1'
+      } catch (_error) {
+        return true
+      }
+    }
+
+    function writeContinuous(value) {
+      try { window.localStorage.setItem(CONTINUOUS_KEY, value ? '1' : '0') } catch (_error) {}
+    }
+
+    /** Canonical 16 kHz mono PCM16 WAV accepted by the Host speech Remote. */
+    function encodeWave(samples) {
+      const bytes = new Uint8Array(44 + samples.length * 2)
+      const view = new DataView(bytes.buffer)
+      const text = (at, value) => { for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i) }
+      text(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); text(8, 'WAVE'); text(12, 'fmt ')
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
+      view.setUint32(24, TARGET_RATE, true); view.setUint32(28, TARGET_RATE * 2, true)
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data')
+      view.setUint32(40, samples.length * 2, true)
+      for (let i = 0; i < samples.length; i++) {
+        const value = Math.max(-1, Math.min(1, samples[i]))
+        view.setInt16(44 + i * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true)
+      }
+      return bytes
+    }
+
+    function audioBase64(bytes) {
+      let text = ''
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192))
+      return btoa(text)
+    }
+
+    function concatChunks(chunks, total) {
+      const out = new Float32Array(total)
+      let offset = 0
+      for (const chunk of chunks) {
+        out.set(chunk, offset)
+        offset += chunk.length
+      }
+      return out
+    }
+
+    async function toWave(samples, sampleRate) {
+      const maxSamples = Math.floor(sampleRate * MAX_CAPTURE_MS / 1000)
+      const trimmed = samples.length > maxSamples ? samples.subarray(0, maxSamples) : samples
+      if (trimmed.length === 0 || sampleRate <= 0) return new Uint8Array(0)
+      const targetLength = Math.max(1, Math.round(trimmed.length * TARGET_RATE / sampleRate))
+      const offline = new OfflineAudioContext(1, targetLength, TARGET_RATE)
+      const buffer = offline.createBuffer(1, trimmed.length, sampleRate)
+      buffer.copyToChannel(trimmed, 0)
+      const source = offline.createBufferSource()
+      source.buffer = buffer
+      source.connect(offline.destination)
+      source.start()
+      const rendered = await offline.startRendering()
+      return encodeWave(rendered.getChannelData(0))
+    }
+
+    /**
+     * Persistent microphone capture with a rolling pre-roll. Nothing leaves this
+     * object until speech has started and then ended with SILENCE_STOP_MS of quiet.
+     */
+    function createPreRollListener({ onSpeechStart, onUtterance, onError, onLevel }) {
+      let stopped = false
+      let finishing = false
+      let stream = null
+      let audioContext = null
+      let source = null
+      let processor = null
+      let sink = null
+      let chunks = []
+      let total = 0
+      let sampleRate = 48000
+      let noiseFloor = 0.006
+      let startedAt = 0
+      let speaking = false
+      let speechMs = 0
+      let quietSince = 0
+
+      const release = () => {
+        if (processor) {
+          processor.onaudioprocess = null
+          try { processor.disconnect() } catch (_error) {}
+          processor = null
+        }
+        if (source) {
+          try { source.disconnect() } catch (_error) {}
+          source = null
+        }
+        if (sink) {
+          try { sink.disconnect() } catch (_error) {}
+          sink = null
+        }
+        if (stream) {
+          for (const track of stream.getTracks()) track.stop()
+          stream = null
+        }
+        if (audioContext) {
+          const closing = audioContext
+          audioContext = null
+          void closing.close().catch(() => undefined)
+        }
+      }
+
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        chunks = []
+        total = 0
+        release()
+      }
+
+      const finish = () => {
+        if (finishing) return
+        finishing = true
+        stopped = true
+        const samples = concatChunks(chunks, total)
+        const rate = sampleRate
+        chunks = []
+        total = 0
+        release()
+        onUtterance({ samples, sampleRate: rate })
+      }
+
+      const trimPreRoll = () => {
+        const keep = Math.floor(sampleRate * PREROLL_MS / 1000)
+        while (chunks.length > 1 && total - chunks[0].length >= keep) {
+          total -= chunks[0].length
+          chunks.shift()
+        }
+      }
+
+      const handle = (input, now) => {
+        if (stopped) return
+        const chunk = new Float32Array(input.length)
+        chunk.set(input)
+        chunks.push(chunk)
+        total += chunk.length
+
+        let sum = 0
+        for (let i = 0; i < input.length; i++) sum += input[i] * input[i]
+        const rms = Math.sqrt(sum / input.length)
+        onLevel?.(rms)
+        if (now - startedAt < 1200) noiseFloor = Math.min(noiseFloor, rms)
+        const threshold = Math.max(0.008, Math.min(0.05, noiseFloor * 2.2))
+        const chunkMs = chunk.length * 1000 / sampleRate
+
+        if (!speaking) {
+          if (rms > threshold) {
+            speechMs += chunkMs
+            if (speechMs >= SPEECH_START_MS) {
+              speaking = true
+              quietSince = 0
+              onSpeechStart?.()
+            }
+          } else {
+            speechMs = 0
+          }
+          if (!speaking) trimPreRoll()
+        } else if (rms > threshold) {
+          quietSince = 0
+        } else {
+          if (quietSince === 0) quietSince = now
+          if (now - quietSince >= SILENCE_STOP_MS) {
+            finish()
+            return
+          }
+        }
+
+        if (speaking && total > sampleRate * MAX_CAPTURE_MS / 1000) finish()
+      }
+
+      const start = async () => {
+        try {
+          if (!navigator.mediaDevices?.getUserMedia) throw new Error('mediaDevices unavailable')
+          const media = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+            video: false,
+          })
+          if (stopped) {
+            for (const track of media.getTracks()) track.stop()
+            return
+          }
+          stream = media
+          audioContext = new AudioContext()
+          await audioContext.resume?.()
+          if (stopped) { stop(); return }
+          sampleRate = audioContext.sampleRate
+          source = audioContext.createMediaStreamSource(stream)
+          processor = audioContext.createScriptProcessor(2048, 1, 1)
+          sink = audioContext.createGain()
+          sink.gain.value = 0
+          processor.onaudioprocess = (event) => {
+            if (!stopped) handle(event.inputBuffer.getChannelData(0), performance.now())
+          }
+          source.connect(processor)
+          processor.connect(sink)
+          sink.connect(audioContext.destination)
+          startedAt = performance.now()
+          for (const track of stream.getAudioTracks()) {
+            track.addEventListener('ended', () => {
+              if (stopped) return
+              stop()
+              onError?.(new Error('microphone ended'))
+            })
+          }
+        } catch (error) {
+          console.warn('voice-autosend: pre-roll microphone unavailable', error)
+          stop()
+          onError?.(error)
+        }
+      }
+
+      return { start, stop }
+    }
+
+    /** Compact live amplitude history, matching the official Voice input waveform. */
+    function LiveWaveform({ levelRef, label }) {
+      const svgRef = React.useRef(null)
+      React.useEffect(() => {
+        const svg = svgRef.current
+        if (svg === null) return undefined
+        const bars = Array.from(svg.querySelectorAll('line')).reverse()
+          .map(element => ({ element, level: 0 }))
+        let frame = 0
+        let previous = -Infinity
+        const draw = (now) => {
+          if (now - previous >= 50) {
+            previous = now
+            let next = levelRef.current ?? 0
+            for (const bar of bars) {
+              const previousLevel = bar.level
+              bar.level = next
+              next = previousLevel
+              const height = 1 + Math.min(1, bar.level * 5) * 17
+              bar.element.setAttribute('y1', String(20 - height))
+              bar.element.setAttribute('y2', String(20 + height))
+            }
+          }
+          frame = requestAnimationFrame(draw)
+        }
+        frame = requestAnimationFrame(draw)
+        return () => cancelAnimationFrame(frame)
+      }, [levelRef])
+      return React.createElement('svg', {
+        ref: svgRef,
+        viewBox: '0 0 640 40',
+        preserveAspectRatio: 'none',
+        role: 'img',
+        'aria-label': label,
+        style: {
+          display: 'block',
+          flex: '1 1 auto',
+          width: '0',
+          height: '24px',
+          minWidth: '60px',
+          color: 'var(--dsw-alias-label-secondary, currentColor)',
+        },
+      }, ...Array.from({ length: 80 }, (_, index) => React.createElement('line', {
+        key: index,
+        x1: index * 8 + 4,
+        x2: index * 8 + 4,
+        y1: 19,
+        y2: 21,
+        stroke: 'currentColor',
+        strokeWidth: 3,
+        strokeLinecap: 'round',
+        opacity: 0.25 + index / 120,
+      })))
+    }
+
+    function VoiceAutoSend({ useInput, useSession, inputActions, sessionId, remote }) {
+      const input = useInput(s => s)
+      const running = useSession(s => s?.running ?? false) ?? false
+      const draft = input?.draft ?? ''
+      const phase = input?.phase ?? 'plain'
+      const [continuous, setContinuous] = React.useState(readContinuous)
+      const [status, setStatus] = React.useState('准备中')
+      const statusRef = React.useRef('准备中')
+      const historyRef = React.useRef([])
+      const levelRef = React.useRef(0)
+      const state = React.useRef({
+        armed: false, beforeDraft: '', pendingDraft: null, timer: null, sessionId,
+        scan: null, busy: false, failedUntil: 0, abort: null, runId: 0,
+      })
+      const live = React.useRef({ draft, phase, inputActions, sessionId, running, continuous })
+      live.current = { draft, phase, inputActions, sessionId, running, continuous }
+
+      const cancelTimer = React.useCallback(() => {
+        const s = state.current
+        if (s.timer !== null) {
+          window.clearTimeout(s.timer)
+          s.timer = null
+        }
+      }, [])
+
+      React.useEffect(() => {
+        const s = state.current
+        if (s.pendingDraft !== null && (sessionId !== s.sessionId || phase !== 'plain' || draft !== s.pendingDraft)) {
+          s.pendingDraft = null
+          cancelTimer()
+        }
+      }, [draft, phase, sessionId, cancelTimer])
+
+      React.useEffect(() => {
+        const s = state.current
+        s.sessionId = sessionId
+        s.armed = false
+        s.beforeDraft = ''
+        s.pendingDraft = null
+        s.busy = false
+        s.abort?.abort?.()
+        s.abort = null
+        cancelTimer()
+        const runId = s.runId = s.runId + 1
+        let listener = null
+        let captureSpan = null
+
+        const reportStatus = (next) => {
+          if (statusRef.current === next) return
+          statusRef.current = next
+          const now = new Date()
+          const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join(':')
+          historyRef.current = [...historyRef.current.slice(-11), stamp + ' ' + next]
+          setStatus(next)
+        }
+
+        const disarm = () => {
+          s.armed = false
+          s.beforeDraft = ''
+          s.pendingDraft = null
+          captureSpan = null
+          cancelTimer()
+        }
+
+        const armNow = () => {
+          s.armed = true
+          s.beforeDraft = live.current.draft
+          s.pendingDraft = null
+          cancelTimer()
+          captureSpan = live.current.inputActions?.captureInsertion?.() ?? null
+        }
+
+        const schedule = () => {
+          const snap = live.current
+          if (snap.sessionId !== s.sessionId || snap.phase !== 'plain') return
+          const after = snap.draft
+          if (after.trim() === '' || after === s.beforeDraft) return
+          s.pendingDraft = after
+          s.timer = window.setTimeout(() => {
+            s.timer = null
+            const now = live.current
+            if (s.pendingDraft !== null && now.sessionId === s.sessionId && now.phase === 'plain' && now.draft === s.pendingDraft) {
+              s.pendingDraft = null
+              now.inputActions?.submit?.()
+            } else {
+              s.pendingDraft = null
+            }
+          }, DELAY_MS)
+        }
+
+        const onSpeechStart = () => {
+          if (s.runId !== runId) return
+          armNow()
+          reportStatus('收声中')
+        }
+
+        const onUtterance = (audio) => {
+          listener = null
+          if (s.runId !== runId || !s.armed || captureSpan === null) return
+          const capturedSpan = captureSpan
+          const runSession = s.sessionId
+          captureSpan = null
+          s.busy = true
+          reportStatus('转写中')
+          const abort = new AbortController()
+          s.abort = abort
+          void (async () => {
+            let keepArmed = false
+            try {
+              const wave = await toWave(audio.samples, audio.sampleRate)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) {
+                console.warn('voice-autosend: recording empty or too large')
+                return
+              }
+              const result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (!result || !result.ok) {
+                console.warn('voice-autosend: transcription failed', result?.error)
+                return
+              }
+              const text = result.value?.text ?? ''
+              if (text.trim() === '') {
+                console.warn('voice-autosend: empty transcript')
+                return
+              }
+              const l = live.current
+              if (l.sessionId !== runSession || l.phase !== 'plain') {
+                console.warn('voice-autosend: session changed; transcript dropped')
+                return
+              }
+              if (l.draft.trim() !== '') {
+                console.warn('voice-autosend: draft changed; transcript dropped')
+                return
+              }
+              const inserted = l.inputActions?.insertText?.(text, capturedSpan) ?? false
+              if (!inserted) {
+                console.warn('voice-autosend: insert unavailable (draft changed?)')
+                return
+              }
+              keepArmed = true
+            } catch (error) {
+              if (!abort.signal.aborted) console.warn('voice-autosend: pre-roll transcription failed', error)
+            } finally {
+              if (s.runId !== runId) return
+              if (s.abort === abort) {
+                s.abort = null
+                s.busy = false
+              }
+              if (!keepArmed) disarm()
+              s.scan?.()
+            }
+          })()
+        }
+
+        const onError = () => {
+          if (s.runId !== runId) return
+          s.failedUntil = Date.now() + 5000
+          disarm()
+          s.scan?.()
+        }
+
+        const scan = () => {
+          if (s.runId !== runId) return
+          const l = live.current
+          const el = document.querySelector(VOICE_ACTIVITY)
+          const officialActive = el !== null && (el.getAttribute('data-voice-activity') ?? '') !== ''
+          /* Manual dictation through the official microphone button: keep the old
+             "arm and auto-send after the official UI closes" path without clicking
+             any official controls. */
+          if (officialActive) {
+            if (listener !== null) {
+              listener.stop()
+              listener = null
+              disarm()
+            }
+            if (!s.armed) {
+              s.armed = true
+              s.beforeDraft = l.draft
+              s.pendingDraft = null
+              cancelTimer()
+            }
+            reportStatus(l.continuous ? '官方录音中' : '已关闭')
+            return
+          }
+          const focused = document.hasFocus?.() ?? true
+          const baseAllowed = l.continuous && !l.running && l.phase === 'plain' && l.draft.trim() === ''
+            && document.visibilityState === 'visible' && focused
+            && !s.busy && !officialActive && Date.now() >= s.failedUntil
+
+          if (s.armed && !s.busy && listener === null && s.timer === null) {
+            s.armed = false
+            cancelTimer()
+            s.timer = window.setTimeout(() => {
+              s.timer = null
+              schedule()
+            }, DRAFT_SETTLE_MS)
+          }
+
+          /* A listener that has already heard speech must keep running through the
+             utterance even though s.armed is true. Only a fresh idle listener is
+             gated by the pending-submit state, so a transcript waiting to auto-send
+             can never be disarmed by a listener that was just reopened. */
+          const canStart = baseAllowed && !s.armed && s.timer === null && s.pendingDraft === null
+          if (canStart) {
+            if (listener === null) {
+              listener = createPreRollListener({
+                onSpeechStart,
+                onUtterance,
+                onError,
+                onLevel: (value) => { levelRef.current = value },
+              })
+              void listener.start()
+            }
+          } else if (listener !== null && !baseAllowed) {
+            listener.stop()
+            listener = null
+            if (!s.busy && captureSpan !== null) disarm()
+          }
+
+          let nextStatus = '准备中'
+          if (s.busy) nextStatus = '转写中'
+          else if (listener !== null) nextStatus = captureSpan !== null ? '收声中' : '监听中'
+          else if (!l.continuous) nextStatus = '已关闭'
+          else if (l.running) nextStatus = '等回答结束'
+          else if (l.draft.trim() !== '') nextStatus = '草稿有字'
+          else if (!focused || document.visibilityState !== 'visible') nextStatus = '未聚焦，暂停'
+          else if (Date.now() < s.failedUntil) nextStatus = '麦克风重试中'
+          else if (s.timer !== null || s.pendingDraft !== null || s.armed) nextStatus = '待发送'
+          reportStatus(nextStatus)
+        }
+
+        const onFocusOrVisibility = () => scan()
+        const observer = new MutationObserver(scan)
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['data-voice-activity'],
+        })
+        window.addEventListener('focus', onFocusOrVisibility)
+        document.addEventListener('visibilitychange', onFocusOrVisibility)
+        const retry = window.setInterval(scan, 1000)
+        s.scan = scan
+        scan()
+        return () => {
+          s.runId = s.runId + 1
+          observer.disconnect()
+          window.removeEventListener('focus', onFocusOrVisibility)
+          document.removeEventListener('visibilitychange', onFocusOrVisibility)
+          window.clearInterval(retry)
+          s.abort?.abort?.()
+          s.abort = null
+          if (listener !== null) {
+            listener.stop()
+            listener = null
+          }
+          cancelTimer()
+          s.scan = null
+          s.armed = false
+          s.pendingDraft = null
+          s.busy = false
+        }
+      }, [sessionId, cancelTimer])
+
+      React.useEffect(() => {
+        state.current.scan?.()
+      }, [continuous, running, draft, phase, sessionId])
+
+      const toggleContinuous = () => {
+        setContinuous(value => {
+          const next = !value
+          writeContinuous(next)
+          return next
+        })
+      }
+
+      const pillStyle = (active) => ({
+        font: 'inherit',
+        fontSize: '12px',
+        lineHeight: 1.4,
+        color: 'inherit',
+        background: active ? 'var(--dsw-alias-bg-brand-subtle, rgba(110,231,198,.12))' : 'transparent',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.35))',
+        borderRadius: '999px',
+        padding: '2px 10px',
+        cursor: 'pointer',
+        opacity: active ? 0.95 : 0.65,
+      })
+
+      return React.createElement('div', {
+        style: {
+          display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '6px', flexWrap: 'wrap',
+          padding: '0 10px 4px', width: status === '收声中' ? '100%' : undefined,
+        },
+      }, status === '收声中' ? React.createElement(LiveWaveform, { levelRef, label: '正在收音' }) : null, React.createElement('span', {
+        'data-voice-autosend-status': status,
+        'aria-label': '语音监听状态：' + status,
+        title: historyRef.current.slice(-8).join(' | '),
+        style: { fontSize: '11px', opacity: 0.65, alignSelf: 'center' },
+      }, status), React.createElement('button', {
+        type: 'button',
+        'aria-pressed': continuous ? 'true' : 'false',
+        'aria-label': continuous ? '持续监听已开启，点击关闭' : '持续监听已关闭，点击开启',
+        title: continuous
+          ? '持续监听：开。带 1.5 秒预录缓冲，开口第一个字也会收进来；说完自动停、自动发。'
+          : '持续监听：关。仍需点麦克风开始。',
+        onClick: toggleContinuous,
+        style: pillStyle(continuous),
+      }, continuous ? '持续监听：开' : '持续监听：关'))
+    }
+
+    return {
+      inject: ['slots', 'remote'],
+      apply(ctx) {
+        ctx.inject(['remote', 'remote:speech', 'slots'], (scope) => {
+          scope.slots.inject('conversation.composer.dock', () => scope.slots.register({
+            name: 'conversation.composer.dock',
+            id: 'voice-autosend',
+            order: 100,
+          }, (props) => React.createElement(VoiceAutoSend, { ...props, remote: scope.remote })))
+        })
+      },
+    }
+  },
+})
