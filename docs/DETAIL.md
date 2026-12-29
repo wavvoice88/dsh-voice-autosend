@@ -8,6 +8,8 @@ The composer dock has a **持续监听** button (on by default).
 
 A small status word beside them shows the current stage (`监听中`, `收声中`, `转写中`, `待发送`, and pause reasons). While an utterance is being captured (`收声中`), a compact 80-bar live waveform shows the microphone level history, matching the official Voice input waveform.
 
+The status word, button labels, tooltip text and waveform label follow the DSH UI language through the `voice-autosend` locale namespace: Simplified Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese.
+
 While 持续监听 is on, the assistant is idle, the draft is empty, DSH is focused and no official voice capture is active, this plugin keeps a microphone stream open and stores only the most recent **1.5 seconds** of audio in memory as a circular pre-roll. Nothing is uploaded or transcribed during idle.
 
 1. When speech starts, the pre-roll is kept so the first syllable is not lost.
