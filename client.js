@@ -14,6 +14,25 @@ window.__ModuleLoader__.load({
     /* The read-aloud plugin marks the message it is speaking with data-active,
        and (when its floating player is shown) the visible reading overlay. */
     const TTS_ACTIVITY = '.dsh-tts-action[data-active], .dsh-tts-reading-overlay[data-visible]'
+    const TTS_STOP_SILENCE_MS = 650
+    const TTS_STOP_WORDS = ['ok', 'okay', 'okey', 'okok', 'ok啦', 'ok了', '欧克', '哦可', '好', '好的', '停', '停止', '停一下', '别读了', '不要读了']
+    function isStopCommand(text) {
+      const norm = String(text ?? '').toLowerCase().replace(/[\s,，.。!！?？、:：;；~～"'“”‘’()（）\[\]【】]+/g, '')
+      return norm !== '' && TTS_STOP_WORDS.includes(norm)
+    }
+    function stopReadAloud() {
+      const active = document.querySelector('.dsh-tts-action[data-active]')
+      if (active && typeof active.click === 'function') {
+        active.click()
+        return true
+      }
+      const stop = document.querySelector('.dsh-tts-player-stop')
+      if (stop && typeof stop.click === 'function') {
+        stop.click()
+        return true
+      }
+      return false
+    }
     const CONTINUOUS_KEY = 'dsh-voice-autosend.continuous'
     const LOCALE_NS = 'voice-autosend'
     const MESSAGES = {
@@ -37,7 +56,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "持续监听：关。仍需点麦克风开始。",
         "statusAriaPrefix": "语音监听状态：",
         "waveformLabel": "正在收音",
-        "status.tts": "朗读中，自动暂停"
+        "status.tts": "朗读中，说 OK 可停"
       },
       "en": {
         "status.ready": "Starting",
@@ -59,7 +78,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Always listening off. Click the microphone to start.",
         "statusAriaPrefix": "Voice status: ",
         "waveformLabel": "Mic level",
-        "status.tts": "Paused during read-aloud"
+        "status.tts": "Reading aloud — say OK to stop"
       },
       "ja": {
         "status.ready": "準備中",
@@ -81,7 +100,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "常に聞き取り：オフ。マイクをクリックして開始します。",
         "statusAriaPrefix": "音声ステータス：",
         "waveformLabel": "マイクレベル",
-        "status.tts": "読み上げ中は一時停止"
+        "status.tts": "読み上げ中 — 「OK」で停止"
       },
       "es": {
         "status.ready": "Preparando",
@@ -103,7 +122,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Escucha continua desactivada. Haz clic en el micrófono para empezar.",
         "statusAriaPrefix": "Estado de voz: ",
         "waveformLabel": "Nivel de micrófono",
-        "status.tts": "Pausado durante la lectura"
+        "status.tts": "Leyendo — di «OK» para parar"
       },
       "fr": {
         "status.ready": "Prêt",
@@ -125,7 +144,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Écoute continue désactivée. Cliquez sur le micro pour commencer.",
         "statusAriaPrefix": "Statut d’écoute : ",
         "waveformLabel": "Niveau du micro",
-        "status.tts": "En pause pendant la lecture"
+        "status.tts": "Lecture — dites « OK » pour arrêter"
       },
       "de": {
         "status.ready": "Bereit",
@@ -147,7 +166,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Ständiges Zuhören aus. Klicken Sie auf das Mikrofon, um zu starten.",
         "statusAriaPrefix": "Sprachstatus: ",
         "waveformLabel": "Mikrofonpegel",
-        "status.tts": "Beim Vorlesen pausiert"
+        "status.tts": "Wird vorgelesen – „OK“ zum Stoppen"
       },
       "ru": {
         "status.ready": "Подготовка",
@@ -169,7 +188,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Постоянное прослушивание выключено. Нажмите на микрофон, чтобы начать.",
         "statusAriaPrefix": "Статус прослушивания: ",
         "waveformLabel": "Уровень микрофона",
-        "status.tts": "Пауза во время озвучивания"
+        "status.tts": "Озвучивание — скажите «OK», чтобы остановить"
       },
       "pt": {
         "status.ready": "Preparando",
@@ -191,7 +210,7 @@ window.__ModuleLoader__.load({
         "button.offTitle": "Sempre ouvindo desligado. Clique no microfone para começar.",
         "statusAriaPrefix": "Status da escuta: ",
         "waveformLabel": "Nível do microfone",
-        "status.tts": "Pausado durante a leitura"
+        "status.tts": "Lendo — diga “OK” para parar"
       }
     }
 
@@ -261,7 +280,7 @@ window.__ModuleLoader__.load({
      * Persistent microphone capture with a rolling pre-roll. Nothing leaves this
      * object until speech has started and then ended with SILENCE_STOP_MS of quiet.
      */
-    function createPreRollListener({ onSpeechStart, onUtterance, onError, onLevel }) {
+    function createPreRollListener({ onSpeechStart, onUtterance, onError, onLevel, silenceMs = SILENCE_STOP_MS }) {
       let stopped = false
       let finishing = false
       let stream = null
@@ -362,7 +381,7 @@ window.__ModuleLoader__.load({
           quietSince = 0
         } else {
           if (quietSince === 0) quietSince = now
-          if (now - quietSince >= SILENCE_STOP_MS) {
+          if (now - quietSince >= silenceMs) {
             finish()
             return
           }
@@ -516,6 +535,8 @@ window.__ModuleLoader__.load({
         const runId = s.runId = s.runId + 1
         let listener = null
         let captureSpan = null
+        let commandListener = null
+        let commandAbort = null
 
         const reportStatus = (next) => {
           if (statusRef.current === next) return
@@ -632,6 +653,36 @@ window.__ModuleLoader__.load({
           s.scan?.()
         }
 
+        /* While read-aloud is playing, keep a microphone listener open only to
+           hear a short stop command ("OK" / "okay" / "好" ...). It never inserts
+           text or auto-sends; anything that is not a stop word is discarded. */
+        const onStopCommand = (audio) => {
+          commandListener = null
+          if (s.runId !== runId) return
+          if (document.querySelector(TTS_ACTIVITY) === null) return
+          const abort = new AbortController()
+          commandAbort = abort
+          void (async () => {
+            try {
+              const wave = await toWave(audio.samples, audio.sampleRate)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) return
+              const result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (!result || !result.ok) return
+              const text = result.value?.text ?? ''
+              if (text.trim() === '') return
+              console.log('voice-autosend: read-aloud command heard', JSON.stringify(text))
+              if (isStopCommand(text)) stopReadAloud()
+            } catch (error) {
+              if (!abort.signal.aborted) console.warn('voice-autosend: stop-command transcription failed', error)
+            } finally {
+              if (commandAbort === abort) commandAbort = null
+              s.scan?.()
+            }
+          })()
+        }
+
         const scan = () => {
           if (s.runId !== runId) return
           const l = live.current
@@ -665,8 +716,31 @@ window.__ModuleLoader__.load({
               listener = null
             }
             if (!s.busy && captureSpan !== null) disarm()
+            const canListenForStop = (document.hasFocus?.() ?? true)
+              && document.visibilityState === 'visible' && !s.busy && Date.now() >= s.failedUntil
+            if (canListenForStop && commandListener === null) {
+              commandListener = createPreRollListener({
+                silenceMs: TTS_STOP_SILENCE_MS,
+                onSpeechStart: () => { reportStatus('tts') },
+                onUtterance: onStopCommand,
+                onError: () => {
+                  commandListener = null
+                  s.failedUntil = Date.now() + 5000
+                },
+                onLevel: (value) => { levelRef.current = value },
+              })
+              void commandListener.start()
+            }
             reportStatus(s.busy ? 'transcribing' : 'tts')
             return
+          }
+          if (commandListener !== null) {
+            commandListener.stop()
+            commandListener = null
+          }
+          if (commandAbort !== null) {
+            commandAbort.abort()
+            commandAbort = null
           }
           const focused = document.hasFocus?.() ?? true
           const baseAllowed = l.continuous && !l.running && l.phase === 'plain' && l.draft.trim() === ''
@@ -740,6 +814,12 @@ window.__ModuleLoader__.load({
             listener.stop()
             listener = null
           }
+          if (commandListener !== null) {
+            commandListener.stop()
+            commandListener = null
+          }
+          commandAbort?.abort?.()
+          commandAbort = null
           cancelTimer()
           s.scan = null
           s.armed = false
@@ -782,7 +862,8 @@ window.__ModuleLoader__.load({
       return React.createElement('div', {
         style: {
           display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '6px', flexWrap: 'wrap',
-          padding: '0 10px 4px', width: status === 'capturing' ? '100%' : undefined,
+          padding: '0 2px 4px 10px', minWidth: 0,
+          flex: status === 'capturing' ? '1 1 160px' : undefined,
         },
       }, status === 'capturing' ? React.createElement(LiveWaveform, { levelRef, label: translate('waveformLabel') }) : null, React.createElement('span', {
         'data-voice-autosend-status': status,

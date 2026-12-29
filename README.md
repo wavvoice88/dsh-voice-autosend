@@ -25,7 +25,7 @@
 - **自动发送**：草稿没被改动就提交；
 - 其他状态可能是「等回答结束」「草稿有字」「未聚焦，暂停」「已关闭」等。
 - **多语言界面**：状态字、按钮和提示跟随 DSH 的语言设置，支持中文、English、日本語、Español、Français、Deutsch、Русский、Português。
-- **朗读联动**：如果同时装了 `@memef1f1y/dsh-plugin-tts` 朗读插件，它朗读回复时监听会自动暂停（状态显示「朗读中，自动暂停」），读完或停止后自动恢复；「持续监听」开关本身不变。
+- **朗读联动 + 语音打断**：如果同时装了 `@memef1f1y/dsh-plugin-tts` 朗读插件，它朗读回复时普通监听会自动暂停（状态显示「朗读中，说 OK 可停」）；朗读时对着麦克风说「OK / okay / 好 / 停」会立刻停止朗读，不会发消息；读完或停止后自动恢复监听；「持续监听」开关本身不变。
 
 ### 环境要求
 
@@ -40,7 +40,7 @@
 
 **方法一：在 DSH 界面安装**
 
-1. 下载并解压本仓库（`Code` → `Download ZIP`，或下载 Release 里的 `dsh-voice-autosend-0.5.7.zip`）。
+1. 下载并解压本仓库（`Code` → `Download ZIP`，或下载 Release 里的 `dsh-voice-autosend-0.5.8.zip`）。
 2. 把解压后的 `dsh-voice-autosend` 文件夹放到一个固定位置（里面应直接有 `package.json`、`client.js`）。
 3. 打开 DSH → 插件（Plugins）→ 添加插件（Add plugin）→ 选择这个文件夹。
 4. 确认插件显示为已启用，刷新或重开 DSH。
@@ -59,7 +59,7 @@
 - 说话时会出现波形；说完闭嘴、别碰键，等几秒它会自己发送。
 - 也可以手动点官方麦克风录音；转写完成后同样会在约 1.8 秒后自动发送。
 - 编辑草稿、切换会话、手动发送、转写失败/为空、插入位置失效时不会自动发送。
-- 如果同时装了 `dsh-plugin-tts`，朗读回复时监听会自动暂停，朗读结束或停止后自动恢复；不过朗读声之外的外放声音仍可能误触发。
+- 如果同时装了 `dsh-plugin-tts`，朗读回复时普通监听会自动暂停；这时说「OK」（或 okay、好、停）可以打断朗读，不会发送消息，读完或停止后自动恢复监听；其他外放声音仍可能误触发。
 - 看视频时请把 DSH 放到后台，或者先点「持续监听：关」，避免把视频声音当成你说话。
 
 ### 限制与注意事项
@@ -75,8 +75,9 @@
 
 - **输入框下面没有按钮或状态字？** 先确认本插件和官方 Voice input 都已启用，并重新加载或重启 DSH。
 - **说话没反应？** 看状态字：如果是「未聚焦，暂停」，点一下 DSH 窗口；如果是「等回答结束」或「草稿有字」，等助手答完或清空草稿；如果一直「准备中」，检查麦克风权限和官方语音识别是否准备好。
-- **开头还是丢字？** 确认用的是 v0.5.7 或更新版本；这版用 1.5 秒预录来保住第一字。
-- **装了朗读插件，朗读时还会被收进去吗？** v0.5.7 起，`dsh-plugin-tts` 开始朗读时监听会自动暂停（状态「朗读中，自动暂停」），读完或停止后自动恢复；如果没生效，确认朗读插件已启用，且本插件是 v0.5.7 或更新版本。
+- **开头还是丢字？** 确认用的是 v0.5.8 或更新版本；这版用 1.5 秒预录来保住第一字。
+- **装了朗读插件，朗读时还会被收进去吗？** v0.5.8 起，`dsh-plugin-tts` 开始朗读时普通监听会自动暂停（状态「朗读中，说 OK 可停」）；这时说「OK」可以停，其他内容会被丢弃，不会发送。读完或停止后自动恢复监听；如果没生效，确认朗读插件已启用，且本插件是 v0.5.8 或更新版本。
+- **朗读时怎么让它停下来？** 对着麦克风说「OK / okay / 好 / 停」，或者点「停止朗读」。语音打断要经过官方语音转写，识别不出来时就点按钮。
 - **自动发送没触发？** 草稿被改过、切换了会话、手动发送了，或者转写失败/为空，都会取消自动发送。
 - **看视频时误触发？** 没有声纹和唤醒词，最稳的做法是看视频时把 DSH 放后台、戴上耳机，或关闭「持续监听」。
 - **语音转写本身来自哪里？** 来自 DSH 官方 Voice input；本地 SenseVoice 或登录 DeepSeek 的云端识别都可以，本插件不直接调用外部语音服务。
@@ -128,7 +129,7 @@ The composer dock shows a small status word and a **持续监听：开/关** (co
 - **自动发送 / Auto-sent**: submits if the draft has not changed;
 - Other possible pause states include “waiting for the assistant”, “draft has text”, “not focused”, and “off”.
 - **Localized UI**: status words, buttons and tooltips follow the DSH language setting: Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese.
-- **Read-aloud pause**: if the `@memef1f1y/dsh-plugin-tts` read-aloud plugin is installed, continuous listening pauses automatically while replies are read (status: “Paused during read-aloud”) and resumes after playback ends or stops. The 持续监听 preference itself is left unchanged.
+- **Read-aloud pause + voice stop**: if the `@memef1f1y/dsh-plugin-tts` read-aloud plugin is installed, normal listening pauses automatically while replies are read (status: “Reading aloud — say OK to stop”). While it is reading, say “OK / okay / stop” (also 好 / 停) to stop playback; nothing is sent, and listening resumes after playback ends or stops. The 持续监听 preference itself is left unchanged.
 
 ### Requirements
 
@@ -143,7 +144,7 @@ The composer dock shows a small status word and a **持续监听：开/关** (co
 
 **Option 1: install from the DSH UI**
 
-1. Download and extract this repository (`Code` → `Download ZIP`), or download `dsh-voice-autosend-0.5.7.zip` from Releases.
+1. Download and extract this repository (`Code` → `Download ZIP`), or download `dsh-voice-autosend-0.5.8.zip` from Releases.
 2. Put the extracted `dsh-voice-autosend` folder in a fixed location (it should directly contain `package.json` and `client.js`).
 3. Open DSH → Plugins → Add plugin → choose that folder.
 4. Make sure the plugin is enabled, then reload or restart DSH.
@@ -162,7 +163,7 @@ If the dock buttons do not appear, first check that the official Voice input plu
 - While speaking, a waveform appears. Finish talking and do not touch the keyboard or mouse; the message sends after a few seconds.
 - The official microphone button still works for manual dictation; the transcript is still auto-sent after about 1.8 seconds.
 - Editing the draft, switching sessions, sending manually, a failed/empty transcription, or an invalid insertion position cancels the automatic send.
-- If `dsh-plugin-tts` is installed, listening pauses automatically while a reply is read aloud and resumes when playback ends or is stopped. Other speaker output can still trigger it.
+- If `dsh-plugin-tts` is installed, normal listening pauses automatically while a reply is read aloud. Say “OK” (or “okay”, 好, 停) to stop playback; nothing is sent, and listening resumes when playback ends or is stopped. Other speaker output can still trigger it.
 - When watching videos, move DSH to the background or turn **持续监听** off first so speaker output is not treated as speech.
 
 ### Limitations
@@ -178,8 +179,9 @@ If the dock buttons do not appear, first check that the official Voice input plu
 
 - **No button or status word under the composer?** Confirm that both this plugin and the official Voice input plugin are enabled, then reload or restart DSH.
 - **Nothing happens when I speak?** Check the status word: “not focused” means click the DSH window; “waiting for the assistant” or “draft has text” means wait for the reply or clear the draft; if it stays at “preparing”, check microphone permission and speech-provider readiness.
-- **The first word is still missing?** Make sure you are running v0.5.7 or newer; this version uses a 1.5-second pre-roll to preserve the opening syllable.
-- **Read-aloud gets picked up by the microphone?** Since v0.5.7, listening pauses automatically while `dsh-plugin-tts` is reading and resumes when playback ends or stops. If that does not happen, confirm the read-aloud plugin is enabled and this plugin is v0.5.7 or newer.
+- **The first word is still missing?** Make sure you are running v0.5.8 or newer; this version uses a 1.5-second pre-roll to preserve the opening syllable.
+- **Read-aloud gets picked up by the microphone?** Since v0.5.8, normal listening pauses automatically while `dsh-plugin-tts` is reading (status “Reading aloud — say OK to stop”). Saying “OK” stops it; any other utterance is discarded and not sent. Listening resumes when playback ends or stops. If that does not happen, confirm the read-aloud plugin is enabled and this plugin is v0.5.8 or newer.
+- **How do I stop read-aloud?** Say “OK / okay / stop” (also 好 / 停) or click 停止朗读. Voice stop goes through the official speech transcription, so use the button if it is not recognized.
 - **Auto-send did not happen?** It is cancelled when the draft is edited, the session changes, you send manually, or transcription fails or is empty.
 - **False triggers while watching videos?** There is no voiceprint or wake word; put DSH in the background, use headphones, or turn off continuous listening.
 - **Where does speech recognition come from?** From DSH's official Voice input, either the local SenseVoice model or DeepSeek cloud recognition. This plugin does not call external speech services directly.
