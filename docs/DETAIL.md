@@ -18,11 +18,15 @@ While 持续监听 is on, the assistant is idle, the draft is empty, DSH is focu
 4. After about **1.8 seconds**, if the draft is still exactly the inserted transcript and the composer is in its plain state, the plugin calls `inputActions.submit()`.
 5. When the assistant starts replying, while there is any draft, when DSH loses focus, when the page is hidden, or while the official voice UI is active, the pre-roll stream is released. It reopens when the conditions are met again.
 
+### Read-aloud pause
+
+When the third-party `@memef1f1y/dsh-plugin-tts` read-aloud plugin is speaking, the pre-roll stream is released and the status word shows **朗读中，自动暂停** (`Paused during read-aloud`). The 持续监听 preference is left unchanged: as soon as playback stops (finished, stopped, or paused), the listener opens again by itself when the usual conditions hold. Detection uses the read-aloud plugin's DOM markers (`.dsh-tts-action[data-active]` and `.dsh-tts-reading-overlay[data-visible]`); without that plugin the check is a no-op.
+
 Editing the draft, changing session, sending manually, a failed/empty transcription, or a changed insertion span cancels the pending insert/auto-send. The local pre-roll is discarded on failure; nothing is retried automatically.
 
 ## Limits
 
-- No wake word and no speaker identification: any speech-like sound in the focused DSH window starts an utterance. A cough, another person, or speaker output can trigger it. Turn off 持续监听, or keep video paused / use headphones.
+- No wake word and no speaker identification: any speech-like sound in the focused DSH window starts an utterance. A cough, another person, or speaker output can trigger it. Read-aloud from `dsh-plugin-tts` automatically pauses listening, but other speaker output still can trigger it; turn off 持续监听, or keep video paused / use headphones.
 - A live `getUserMedia` stream is open while idle and 持续监听 is on. Audio stays in memory until an utterance is sent for transcription; no idle audio is uploaded.
 - Speech detection is level-based, not a speech recognizer. A long pause mid-sentence can end the utterance early; noisy rooms can delay the end. The silence window is fixed at 2.2 seconds.
 - Cloud transcription may consume quota and the auto-sent message consumes model tokens. Auto-send does not review transcription mistakes.
