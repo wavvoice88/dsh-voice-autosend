@@ -1,9 +1,9 @@
 {
   "name": "dsh-voice-autosend",
-  "version": "0.5.8",
+  "version": "0.5.12",
   "private": true,
   "type": "module",
-  "description": "Pre-roll buffered hands-free voice input with automatic send, read-aloud pause and OK-stop voice command for DeepSeek Harness.",
+  "description": "Pre-roll buffered hands-free voice input with automatic send, adaptive noise floor, endpoint-aware pause probe, read-aloud pause, OK-stop and spoken stop-generation voice commands for DeepSeek Harness.",
   "license": "MIT",
   "exports": {
     ".": "./index.js",
