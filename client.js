@@ -1,10 +1,12 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-voice-autosend',
+  id: '@local/dsh-voice-autosend',
   factory(require) {
     const React = require('react')
-    const DELAY_MS = 1800
-    const DRAFT_SETTLE_MS = 400
-    const SILENCE_STOP_MS = 2200
+    const DELAY_MS = 500
+    const DRAFT_SETTLE_MS = 200
+    const SILENCE_STOP_MS = 900
+    const SILENCE_MAX_MS = 3500
+    const CALIBRATE_MS = 350
     const SPEECH_START_MS = 80
     const PREROLL_MS = 1500
     const MAX_CAPTURE_MS = 110000
@@ -14,11 +16,60 @@ window.__ModuleLoader__.load({
     /* The read-aloud plugin marks the message it is speaking with data-active,
        and (when its floating player is shown) the visible reading overlay. */
     const TTS_ACTIVITY = '.dsh-tts-action[data-active], .dsh-tts-reading-overlay[data-visible]'
-    const TTS_STOP_SILENCE_MS = 650
-    const TTS_STOP_WORDS = ['ok', 'okay', 'okey', 'okok', 'ok啦', 'ok了', '欧克', '哦可', '好', '好的', '停', '停止', '停一下', '别读了', '不要读了']
+    const TTS_STOP_SILENCE_MS = 500
+    /* Voice input must start with one of these wake words; without it the
+       transcript is discarded and nothing is inserted or sent. Disabled for now
+       (the wake-word gate proved awkward in daily use); set WAKE_REQUIRED to
+       true to turn it back on. */
+    const WAKE_REQUIRED = false
+    const WAKE_WORDS = ['小满', '晓满', '小克', '小可', '晓克', '小科', '小课']
+    function stripWakeWord(text) {
+      let rest = String(text ?? '').trim()
+      rest = rest.replace(/^[\s,，.。!！?？、:：;；~～"'“”‘’()（）\[\]【】呃嗯啊哎喂那个-]+/u, '')
+      let found = false
+      for (let round = 0; round < 3; round++) {
+        const hit = WAKE_WORDS.find(word => rest.startsWith(word))
+        if (!hit) break
+        found = true
+        rest = rest.slice(hit.length).replace(/^[\s,，.。!！?？、:：;；~～"'“”‘’()（）\[\]【】-]+/u, '')
+      }
+      return found ? rest : null
+    }
+    /* Spoken stop commands. Kept broad on purpose: the ASR often returns "OK"
+       with a trailing particle ("OK啊", "okay呀") or as a homophone ("欧克"). */
+    const TTS_STOP_WORDS = [
+      'ok', 'okay', 'okey', 'okie', 'okeydokey', 'okeydokie',
+      '欧克', '欧可', '哦可', '哦克', '偶克', '欧凯', '欧k',
+      '好', '好的', '好了', '行', '行了', '可以', '可以了', '够了', '够',
+      '停', '停下', '停吧', '停止', '停一下', '停一停', '停停',
+      '别读', '别读了', '不要读', '不要读了', '不用读', '不用读了', '别念', '别念了', '不要念', '不要念了', '不用念', '不用念了',
+      '安静', '闭嘴', '别说了', '不要说了', '好了好了', '行了行了',
+      'stop', 'stopreading', 'stopplease', 'enough', 'quiet', 'silence',
+      'para', 'parar', 'alto', 'detente', 'silencio', 'basta', 'yabasta',
+      'arrete', 'arrête', 'çasuffit', 'casuffit', 'lasuffit', 'silence',
+      'stopp', 'halt', 'stille', 'genug',
+      'стоп', 'хватит', 'тихо', 'перестань', 'достаточно',
+      'pare', 'silêncio', 'silencio', 'chega',
+      'ストップ', 'やめて', '止めて', 'とめて', 'もういい', 'もう十分', '大丈夫',
+    ]
     function isStopCommand(text) {
-      const norm = String(text ?? '').toLowerCase().replace(/[\s,，.。!！?？、:：;；~～"'“”‘’()（）\[\]【】]+/g, '')
-      return norm !== '' && TTS_STOP_WORDS.includes(norm)
+      const raw = String(text ?? '').toLowerCase().normalize('NFKC')
+      const norm = raw.replace(/[\s\p{P}\p{S}]+/gu, '')
+      if (norm === '') return false
+      const candidates = [
+        norm,
+        norm.replace(/^[嗯啊呃哦哎诶喂那个]+/u, '').replace(/[啊呀吧呢嘛哦哎诶呃哈嘿啦了哇哟喔噢]+$/u, ''),
+      ]
+      const set = new Set(TTS_STOP_WORDS)
+      for (const candidate of candidates) {
+        if (candidate === '') continue
+        if (set.has(candidate)) return true
+        if (/^(?:好的?|行|可以|够|停)+$/.test(candidate)) return true
+        const okMatch = candidate.match(/^(?:okay|okeydokey|okeydokie|okey|okie|ok|欧克|欧可|哦可|哦克|偶克|欧凯|欧k)(.*)$/u)
+        if (okMatch && /^[啊呀吧呢嘛哦哎诶呃哈嘿啦了哇哟喔噢好的行停]*$/u.test(okMatch[1])) return true
+        if (/^(?:ok|okay|欧克|欧可|哦可|哦克|偶克){2,}$/u.test(candidate)) return true
+      }
+      return false
     }
     function stopReadAloud() {
       const active = document.querySelector('.dsh-tts-action[data-active]')
@@ -30,6 +81,41 @@ window.__ModuleLoader__.load({
       if (stop && typeof stop.click === 'function') {
         stop.click()
         return true
+      }
+      return false
+    }
+    const CANCEL_WORDS = [
+      '停', '停吧', '停下', '停下来', '停住', '停一下', '停一停', '停止', '停止生成', '停手', '停停',
+      '别干了', '别做了', '别弄了', '别忙了', '不要做了', '不用做了', '取消', '取消任务', '算了',
+      'stop', 'stopnow', 'stopplease', 'cancel', 'cancelthetask',
+    ]
+    function isCancelCommand(text) {
+      const raw = String(text ?? '').toLowerCase().normalize('NFKC')
+      const norm = raw.replace(/[\s\p{P}\p{S}]+/gu, '')
+      if (norm === '') return false
+      const candidates = [
+        norm,
+        norm.replace(/^[嗯啊呃哦哎诶喂那个]+/u, '').replace(/[啊呀吧呢嘛哦哎诶呃哈嘿啦了哇哟喔噢]+$/u, ''),
+      ]
+      const set = new Set(CANCEL_WORDS)
+      for (const candidate of candidates) {
+        if (set.has(candidate)) return true
+        if (/^(?:停|stop)+$/.test(candidate)) return true
+      }
+      return false
+    }
+    function stopGeneration() {
+      const buttons = Array.from(document.querySelectorAll('button'))
+      for (const name of ['停止生成', 'Stop generating', 'Stop']) {
+        const hit = buttons.find(button => {
+          const label = ((button.getAttribute('aria-label') || '') + ' ' + (button.textContent || '')).trim()
+          if (/朗读|read aloud|reading/i.test(label)) return false
+          return label === name || label.includes(name)
+        })
+        if (hit && typeof hit.click === 'function') {
+          hit.click()
+          return true
+        }
       }
       return false
     }
@@ -276,11 +362,28 @@ window.__ModuleLoader__.load({
       return encodeWave(rendered.getChannelData(0))
     }
 
+    /* Conservative endpoint hint for the fast pause probe. True means "the
+       speaker probably has more to say": a dangling connector or a comma-like
+       mark at the end. Ordinary unpunctuated endings are treated as complete
+       so normal sentences are not delayed. */
+    const INCOMPLETE_TAIL = /(?:然后|但是|但|可是|不过|所以|因为|而且|并且|还有|就是|那个|这个|比如说?|比方说|如果|要是|虽然|或者|以及|另外|同时|接着|后来|结果|我想说?|我觉得|我认为|我打算|说的是|要说的|我是说|意思是|第一|第二|第三|关于|至于|比如)$/u
+    function looksIncomplete(text) {
+      let s = String(text ?? '').trim()
+      if (!s) return false
+      s = s.replace(/[”’"'）)\]】》]+$/u, '').trim()
+      if (!s) return false
+      const core = s.replace(/[。.!！?？…,，、;；:：\-—\s]+$/u, '')
+      if (INCOMPLETE_TAIL.test(core)) return true
+      if (/[，,、;；:：\-—…]$/u.test(s) || /\.{2,}$/u.test(s)) return true
+      return false
+    }
     /**
-     * Persistent microphone capture with a rolling pre-roll. Nothing leaves this
-     * object until speech has started and then ended with SILENCE_STOP_MS of quiet.
+     * Persistent microphone capture with a rolling pre-roll. The first short
+     * silence (silenceMs) calls onPauseCheck when supplied; an "unfinished"
+     * answer keeps the microphone open until maxSilenceMs. Without onPauseCheck
+     * it ends at silenceMs (used by the command listeners).
      */
-    function createPreRollListener({ onSpeechStart, onUtterance, onError, onLevel, silenceMs = SILENCE_STOP_MS }) {
+    function createPreRollListener({ onSpeechStart, onUtterance, onError, onLevel, silenceMs = SILENCE_STOP_MS, maxSilenceMs = SILENCE_MAX_MS, calibrateMs = 0, onPauseCheck, minThreshold = 0.008, maxThreshold = 0.05, maxCaptureMs = MAX_CAPTURE_MS }) {
       let stopped = false
       let finishing = false
       let stream = null
@@ -292,10 +395,14 @@ window.__ModuleLoader__.load({
       let total = 0
       let sampleRate = 48000
       let noiseFloor = 0.006
+      let smoothed = 0
       let startedAt = 0
       let speaking = false
       let speechMs = 0
       let quietSince = 0
+      let extended = false
+      let probeSeq = 0
+      let pauseChecking = false
 
       const release = () => {
         if (processor) {
@@ -330,7 +437,7 @@ window.__ModuleLoader__.load({
         release()
       }
 
-      const finish = () => {
+      const finish = (precomputed = null) => {
         if (finishing) return
         finishing = true
         stopped = true
@@ -339,7 +446,7 @@ window.__ModuleLoader__.load({
         chunks = []
         total = 0
         release()
-        onUtterance({ samples, sampleRate: rate })
+        onUtterance({ samples, sampleRate: rate, result: precomputed })
       }
 
       const trimPreRoll = () => {
@@ -361,33 +468,76 @@ window.__ModuleLoader__.load({
         for (let i = 0; i < input.length; i++) sum += input[i] * input[i]
         const rms = Math.sqrt(sum / input.length)
         onLevel?.(rms)
-        if (now - startedAt < 1200) noiseFloor = Math.min(noiseFloor, rms)
-        const threshold = Math.max(0.008, Math.min(0.05, noiseFloor * 2.2))
+        smoothed = smoothed * 0.72 + rms * 0.28
+        const elapsed = now - startedAt
+
+        if (calibrateMs > 0 && elapsed < calibrateMs) {
+          const sample = Math.max(0.001, Math.min(rms, maxThreshold))
+          noiseFloor += (sample - noiseFloor) * 0.15
+          if (!speaking) trimPreRoll()
+          return
+        }
+
+        const floor = Math.max(0.004, Math.min(noiseFloor, 0.08))
+        const startThreshold = Math.max(minThreshold, Math.min(maxThreshold, floor * 2.5))
+        const stopThreshold = Math.max(minThreshold * 0.75, Math.min(maxThreshold, floor * 1.5))
+
+        if (!speaking && rms < startThreshold) {
+          noiseFloor += (Math.min(rms, 0.08) - noiseFloor) * 0.02
+        }
+
         const chunkMs = chunk.length * 1000 / sampleRate
 
         if (!speaking) {
-          if (rms > threshold) {
+          if (smoothed > startThreshold) {
             speechMs += chunkMs
             if (speechMs >= SPEECH_START_MS) {
               speaking = true
               quietSince = 0
+              extended = false
+              probeSeq += 1
               onSpeechStart?.()
             }
           } else {
             speechMs = 0
           }
           if (!speaking) trimPreRoll()
-        } else if (rms > threshold) {
+        } else if (smoothed > stopThreshold) {
           quietSince = 0
+          extended = false
+          probeSeq += 1
         } else {
           if (quietSince === 0) quietSince = now
-          if (now - quietSince >= silenceMs) {
+          const quietFor = now - quietSince
+          if (quietFor >= maxSilenceMs) {
             finish()
             return
           }
+          if (!extended && !pauseChecking && quietFor >= silenceMs) {
+            if (typeof onPauseCheck === 'function') {
+              pauseChecking = true
+              const seq = ++probeSeq
+              const snapshot = { samples: concatChunks(chunks, total), sampleRate }
+              Promise.resolve()
+                .then(() => onPauseCheck(snapshot))
+                .then((answer) => {
+                  pauseChecking = false
+                  if (stopped || finishing || seq !== probeSeq || quietSince === 0) return
+                  if (answer && answer.complete) finish(answer.result ?? null)
+                  else extended = true
+                }, () => {
+                  pauseChecking = false
+                  if (stopped || finishing || seq !== probeSeq || quietSince === 0) return
+                  finish()
+                })
+            } else {
+              finish()
+              return
+            }
+          }
         }
 
-        if (speaking && total > sampleRate * MAX_CAPTURE_MS / 1000) finish()
+        if (speaking && total > sampleRate * maxCaptureMs / 1000) finish()
       }
 
       const start = async () => {
@@ -537,6 +687,10 @@ window.__ModuleLoader__.load({
         let captureSpan = null
         let commandListener = null
         let commandAbort = null
+        let cancelListener = null
+        let cancelAbort = null
+        let cancelCooldownUntil = 0
+        let probeAbort = null
 
         const reportStatus = (next) => {
           if (statusRef.current === next) return
@@ -587,6 +741,34 @@ window.__ModuleLoader__.load({
           reportStatus('capturing')
         }
 
+        /* Fast pause probe: transcribe the audio captured so far and look for
+           clear "more is coming" signals. A complete answer reuses this same
+           result in onUtterance, so the normal path still makes one request. */
+        const checkPause = async (audio) => {
+          if (s.runId !== runId) return { complete: true, result: null }
+          probeAbort?.abort?.()
+          const abort = new AbortController()
+          probeAbort = abort
+          try {
+            const wave = await toWave(audio.samples, audio.sampleRate)
+            if (abort.signal.aborted || s.runId !== runId) return { complete: true, result: null }
+            if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) return { complete: true, result: null }
+            const result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
+            if (abort.signal.aborted || s.runId !== runId) return { complete: true, result: null }
+            if (!result || !result.ok) return { complete: true, result: null }
+            const text = result.value?.text ?? ''
+            if (text.trim() === '') return { complete: true, result }
+            const withoutWake = WAKE_REQUIRED ? stripWakeWord(text) : text
+            if (withoutWake === null) return { complete: true, result }
+            return { complete: !looksIncomplete(withoutWake), result }
+          } catch (error) {
+            if (!abort.signal.aborted) console.warn('voice-autosend: pause probe transcription failed', error)
+            return { complete: true, result: null }
+          } finally {
+            if (probeAbort === abort) probeAbort = null
+          }
+        }
+
         const onUtterance = (audio) => {
           listener = null
           if (s.runId !== runId || !s.armed || captureSpan === null) return
@@ -600,14 +782,18 @@ window.__ModuleLoader__.load({
           void (async () => {
             let keepArmed = false
             try {
-              const wave = await toWave(audio.samples, audio.sampleRate)
               if (abort.signal.aborted || s.runId !== runId) return
-              if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) {
-                console.warn('voice-autosend: recording empty or too large')
-                return
+              let result = audio.result ?? null
+              if (!result) {
+                const wave = await toWave(audio.samples, audio.sampleRate)
+                if (abort.signal.aborted || s.runId !== runId) return
+                if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) {
+                  console.warn('voice-autosend: recording empty or too large')
+                  return
+                }
+                result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
+                if (abort.signal.aborted || s.runId !== runId) return
               }
-              const result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
-              if (abort.signal.aborted || s.runId !== runId) return
               if (!result || !result.ok) {
                 console.warn('voice-autosend: transcription failed', result?.error)
                 return
@@ -615,6 +801,15 @@ window.__ModuleLoader__.load({
               const text = result.value?.text ?? ''
               if (text.trim() === '') {
                 console.warn('voice-autosend: empty transcript')
+                return
+              }
+              const withoutWake = WAKE_REQUIRED ? stripWakeWord(text) : text
+              if (withoutWake === null) {
+                console.warn('voice-autosend: no wake word; transcript discarded')
+                return
+              }
+              if (withoutWake === '') {
+                console.warn('voice-autosend: wake word only; nothing to send')
                 return
               }
               const l = live.current
@@ -626,7 +821,7 @@ window.__ModuleLoader__.load({
                 console.warn('voice-autosend: draft changed; transcript dropped')
                 return
               }
-              const inserted = l.inputActions?.insertText?.(text, capturedSpan) ?? false
+              const inserted = l.inputActions?.insertText?.(withoutWake, capturedSpan) ?? false
               if (!inserted) {
                 console.warn('voice-autosend: insert unavailable (draft changed?)')
                 return
@@ -651,6 +846,39 @@ window.__ModuleLoader__.load({
           s.failedUntil = Date.now() + 5000
           disarm()
           s.scan?.()
+        }
+
+        /* While the assistant is running: listen only for a spoken stop
+           command ("停", "停下", "取消" ...). It never inserts text or sends;
+           a match clicks the composer's "停止生成 / Stop generating" control. */
+        const onCancelCommand = (audio) => {
+          cancelListener = null
+          if (s.runId !== runId) return
+          if (!live.current.running) return
+          const abort = new AbortController()
+          cancelAbort = abort
+          void (async () => {
+            try {
+              const wave = await toWave(audio.samples, audio.sampleRate)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (wave.byteLength === 0 || wave.byteLength > MAX_AUDIO_BYTES) return
+              const result = await remote.speech.transcribe({ audioBase64: audioBase64(wave) }, abort.signal)
+              if (abort.signal.aborted || s.runId !== runId) return
+              if (!result || !result.ok) return
+              const text = result.value?.text ?? ''
+              if (text.trim() === '') return
+              console.log('voice-autosend: cancel command heard', JSON.stringify(text))
+              if (isCancelCommand(text)) {
+                cancelCooldownUntil = Date.now() + 2000
+                stopGeneration()
+              }
+            } catch (error) {
+              if (!abort.signal.aborted) console.warn('voice-autosend: cancel-command transcription failed', error)
+            } finally {
+              if (cancelAbort === abort) cancelAbort = null
+              s.scan?.()
+            }
+          })()
         }
 
         /* While read-aloud is playing, keep a microphone listener open only to
@@ -693,6 +921,14 @@ window.__ModuleLoader__.load({
              "arm and auto-send after the official UI closes" path without clicking
              any official controls. */
           if (officialActive) {
+            if (cancelListener !== null) {
+              cancelListener.stop()
+              cancelListener = null
+            }
+            if (cancelAbort !== null) {
+              cancelAbort.abort()
+              cancelAbort = null
+            }
             if (listener !== null) {
               listener.stop()
               listener = null
@@ -711,6 +947,14 @@ window.__ModuleLoader__.load({
              user's 持续监听 preference. The observer below calls scan() again
              when the player markers disappear, so listening resumes by itself. */
           if (ttsActive) {
+            if (cancelListener !== null) {
+              cancelListener.stop()
+              cancelListener = null
+            }
+            if (cancelAbort !== null) {
+              cancelAbort.abort()
+              cancelAbort = null
+            }
             if (listener !== null) {
               listener.stop()
               listener = null
@@ -721,6 +965,12 @@ window.__ModuleLoader__.load({
             if (canListenForStop && commandListener === null) {
               commandListener = createPreRollListener({
                 silenceMs: TTS_STOP_SILENCE_MS,
+                /* During read-aloud the speaker output pollutes the adaptive
+                   noise floor, so the command listener keeps a lower threshold
+                   and forces a short utterance through every 3.5 seconds. */
+                minThreshold: 0.008,
+                maxThreshold: 0.022,
+                maxCaptureMs: 3500,
                 onSpeechStart: () => { reportStatus('tts') },
                 onUtterance: onStopCommand,
                 onError: () => {
@@ -756,6 +1006,43 @@ window.__ModuleLoader__.load({
             }, DRAFT_SETTLE_MS)
           }
 
+          const canListenForCancel = l.running && l.continuous
+            && document.visibilityState === 'visible' && focused
+            && !s.busy && Date.now() >= s.failedUntil && Date.now() >= cancelCooldownUntil
+          if (canListenForCancel) {
+            if (listener !== null) {
+              listener.stop()
+              listener = null
+              if (!s.busy && captureSpan !== null) disarm()
+            }
+            if (cancelListener === null) {
+              cancelListener = createPreRollListener({
+                silenceMs: TTS_STOP_SILENCE_MS,
+                minThreshold: 0.008,
+                maxThreshold: 0.03,
+                maxCaptureMs: 3500,
+                onSpeechStart: () => { reportStatus('answering') },
+                onUtterance: onCancelCommand,
+                onError: () => {
+                  cancelListener = null
+                  s.failedUntil = Date.now() + 5000
+                },
+                onLevel: (value) => { levelRef.current = value },
+              })
+              void cancelListener.start()
+            }
+            reportStatus('answering')
+            return
+          }
+          if (cancelListener !== null) {
+            cancelListener.stop()
+            cancelListener = null
+          }
+          if (cancelAbort !== null) {
+            cancelAbort.abort()
+            cancelAbort = null
+          }
+
           /* A listener that has already heard speech must keep running through the
              utterance even though s.armed is true. Only a fresh idle listener is
              gated by the pending-submit state, so a transcript waiting to auto-send
@@ -768,10 +1055,12 @@ window.__ModuleLoader__.load({
                 onUtterance,
                 onError,
                 onLevel: (value) => { levelRef.current = value },
+                calibrateMs: CALIBRATE_MS,
+                onPauseCheck: checkPause,
               })
               void listener.start()
             }
-          } else if (listener !== null && !baseAllowed) {
+          } else if (listener !== null && !baseAllowed && !s.armed) {
             listener.stop()
             listener = null
             if (!s.busy && captureSpan !== null) disarm()
@@ -820,6 +1109,14 @@ window.__ModuleLoader__.load({
           }
           commandAbort?.abort?.()
           commandAbort = null
+          if (cancelListener !== null) {
+            cancelListener.stop()
+            cancelListener = null
+          }
+          cancelAbort?.abort?.()
+          cancelAbort = null
+          probeAbort?.abort?.()
+          probeAbort = null
           cancelTimer()
           s.scan = null
           s.armed = false
